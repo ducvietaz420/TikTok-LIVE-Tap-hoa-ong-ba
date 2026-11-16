@@ -44,6 +44,10 @@ if (Test-Path -LiteralPath (Join-Path $projectRoot 'XEM-TRUOC.jpg') -PathType Le
 
 $requiredEntries = @(
     'server.mjs', 'lib/events.mjs', 'lib/world.mjs', 'lib/gifts.mjs', 'lib/avatar.mjs',
+    'lib/ai.mjs', 'lib/ai-config.mjs', 'lib/ai-voice.mjs', 'lib/ai-local-voice.mjs', 'public/ai-speech.js', 'scripts/speak-ai.py',
+    'scripts/local-voice-worker.py', 'scripts/local-voice-cuda.py', 'scripts/setup-local-voice.ps1',
+    'scripts/setup-local-voice-cuda.ps1', 'scripts/download-local-voice-cuda.py',
+    'scripts/prepare-local-voice-reference.py', 'scripts/local-voice-cuda-models.json', 'scripts/local-voice-cuda-requirements.txt',
     'public/control.html', 'public/overlay.html', 'public/overlay.js', 'public/scene.js', 'public/chaos.js',
     'public/background-music.js', 'public/music/tiem-vui.wav', 'public/music/SOURCES.json',
     'scripts/start.ps1', 'scripts/open-overlay.ps1', 'scripts/OverlayWindow.cs',

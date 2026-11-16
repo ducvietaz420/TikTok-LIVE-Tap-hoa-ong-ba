@@ -2,3 +2,5 @@ node_modules/
 .runtime/
 *.zip
 __pycache__/
+.env
+.env.*

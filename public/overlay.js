@@ -1,6 +1,7 @@
 import { initScene } from './scene.js';
 import {createDogBarkPlayer,DOG_BARK_ONSETS} from './dog-audio.js';
 import {createBackgroundMusicPlayer} from './background-music.js';
+import {createAiSpeechPlayer} from './ai-speech.js';
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const preview = params.has('preview');
@@ -10,6 +11,8 @@ let scene, state, talking=false, clips={}, soundReady=false, localMuted=false, c
 let queue=[], alertTimer, unlockAttempt=false, giftRulesKey='', activeGiftTimer, reactionSpeechTimer;
 const effectSources=new Set();
 let effectEpoch=0;
+let aiStatus={enabled:false,contextVersion:null}, aiHoldUntil=0, activeAiKind=null, chatPriorityUntil=0;
+const chatPriorityTokens=new Set();
 const dogBarkPlayer=createDogBarkPlayer();
 const backgroundMusic=createBackgroundMusicPlayer({
   createAudio:()=>$('background-music'),
@@ -17,6 +20,48 @@ const backgroundMusic=createBackgroundMusicPlayer({
   onBlocked:()=>{if(!localMuted&&!preview){$('overlay-tools').classList.add('needs-audio');$('sound-toggle').textContent='♫ Bấm để bật tiếng';}},
   onError:error=>{console.warn('Nhạc nền:',error?.message||error);$('sound-toggle').title='Chưa tải được nhạc nền. Bấm tắt rồi bật âm thanh để thử lại.';}
 });
+const aiSpeech=createAiSpeechPlayer({
+  canStart:()=>!talking&&!queue.length&&Date.now()>=aiHoldUntil,
+  onStart:reply=>{
+    activeAiKind=reply.kind||'situation';
+    talking=true;currentClip={text:reply.text,durationMs:reply.durationMs||Math.max(2000,reply.text.length*75)};
+    // Capture surfaces may stall a hidden element's opacity animation at frame zero.
+    $('dialogue').style.animation='none';$('event-alert').style.animation='none';
+    $('dialogue').querySelector('span').textContent=reply.kind==='situation'?'ÔNG BA CHUYỆN TRONG TIỆM':'ÔNG BA TRẢ LỜI '+String(reply.user||'BÀ CON').slice(0,25);
+    $('dialogue-text').textContent=reply.text;$('dialogue').hidden=false;
+    $('event-label').textContent=reply.demo?'THỬ AI · KHÔNG TÍNH ĐIỂM':'ÔNG BA TRÒ CHUYỆN';
+    $('event-text').textContent=reply.user?`${reply.user}: ${reply.text}`:reply.text;
+    $('event-alert').hidden=false;clearTimeout(alertTimer);alertTimer=setTimeout(()=>$('event-alert').hidden=true,9000);
+    if(reply.kind==='chat'&&['wave','tea','cat'].includes(reply.action))scene?.trigger({action:reply.action,user:reply.user,voice:null});
+    updateBackgroundMusic();
+  },
+  onEnd:reply=>{
+    activeAiKind=null;finishSpeech();
+    if(reply.kind==='chat'&&!aiSpeech.queueLength&&!serverHasPendingChat())clearChatPriority();
+  },
+  onStatus:status=>{
+    if(!status.ok){$('sound-toggle').title=status.message;if(status.message.startsWith('Bấm')){$('sound-toggle').textContent='♫ Bấm để bật tiếng';$('overlay-tools').classList.add('needs-audio');}}
+    fetch('/api/ai/speech-status',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(status)}).catch(()=>{});
+  },
+  onFallback:()=>{if(!preview&&!localMuted&&state?.settings.voiceEnabled&&!state.settings.paused)void say('greeting');},
+});
+function serverHasPendingChat(){return aiStatus.pendingChat===true||aiStatus.status?.pendingChat===true;}
+function hasChatPriority(){return activeAiKind==='chat'||Date.now()<chatPriorityUntil;}
+function clearChatPriority(){chatPriorityUntil=0;}
+function reserveChatPriority(token){
+  if(!aiStatus.enabled||preview||localMuted||state?.settings.paused||state?.settings.voiceEnabled===false||chatPriorityTokens.has(token))return;
+  chatPriorityTokens.add(token);if(chatPriorityTokens.size>64)chatPriorityTokens.delete(chatPriorityTokens.values().next().value);
+  chatPriorityUntil=Date.now()+30000;aiHoldUntil=0;queue=[];clearTimeout(reactionSpeechTimer);
+  // A comment keeps its own turn. Repeated status updates must never restart it.
+  if(activeAiKind==='chat')return;
+  aiSpeech.interrupt();
+  if(currentAudio){currentAudio.onended=null;currentAudio.onerror=null;currentAudio.pause();currentAudio=null;}
+  finishSpeech();
+}
+function updateAiSpeech(){
+  aiSpeech.update({enabled:aiStatus.enabled,contextVersion:aiStatus.contextVersion,voiceEnabled:state?.settings.voiceEnabled!==false,
+    paused:state?.settings.paused||false,muted:localMuted,preview,volume:state?.settings.volume??.8,unlocked:soundReady});
+}
 function updateBackgroundMusic(){
   if(!state)return;
   backgroundMusic.update({enabled:state.settings.musicEnabled!==false,volume:state.settings.musicVolume??.28,masterVolume:state.settings.volume,paused:state.settings.paused,muted:localMuted,preview,talking});
@@ -47,6 +92,7 @@ function setState(next) {
   if(windGain&&audioContext)windGain.gain.setTargetAtTime(state.settings.ambientEnabled&&!state.settings.paused&&!localMuted?state.settings.volume*.025:0,audioContext.currentTime,.5);
   if(effectsGain&&audioContext)effectsGain.gain.setTargetAtTime(!state.settings.paused&&!localMuted?state.settings.volume:0,audioContext.currentTime,.05);
   updateBackgroundMusic();
+  updateAiSpeech();
 }
 function renderGiftBoard(rules) {
   $('gift-rows').replaceChildren();
@@ -75,7 +121,7 @@ function effectSound(action){
   if(action==='live'){tone(523,.8,.16,'sine',.035);tone(784,1,.24,'sine',.035);}
 }
 function finishSpeech(stop=false) {
-  if(stop){if(currentAudio){currentAudio.onended=null;currentAudio.onerror=null;currentAudio.pause();currentAudio=null;}queue=[];}
+  if(stop){clearChatPriority();aiSpeech.interrupt();if(currentAudio){currentAudio.onended=null;currentAudio.onerror=null;currentAudio.pause();currentAudio=null;}queue=[];}
   talking=false;$('dialogue').hidden=true;currentClip=null;
   updateBackgroundMusic();
   nextSpeechAt=Date.now()+(state?.settings.speechInterval||55)*1000;
@@ -83,9 +129,12 @@ function finishSpeech(stop=false) {
 function selectClip(group) {const list=clips[group]||clips.ambient||[];return list[Math.floor(Math.random()*list.length)];}
 async function say(group='ambient') {
   if(preview||localMuted||!state||!state.settings.voiceEnabled||state.settings.paused) return;
+  if(hasChatPriority())return;
   const clip=selectClip(group);if(!clip)return;
   if(talking){if(group!=='ambient'&&queue.length<2)queue.push(group);return;}
   currentClip=clip;talking=true;$('dialogue-text').textContent=clip.text.normalize('NFC');$('dialogue').hidden=false;
+  $('dialogue').style.animation='';
+  $('dialogue').querySelector('span').textContent='ÔNG BA KỂ CHUYỆN';
   updateBackgroundMusic();
   const audio=new Audio(clip.src);currentAudio=audio;audio.volume=state.settings.volume;
   audio.onended=()=>{if(currentAudio!==audio)return;currentAudio=null;finishSpeech();if(queue.length)say(queue.shift());};
@@ -100,7 +149,7 @@ function startAmbience() {
 $('sound-toggle').onclick=async()=> {
   if(preview)return;
   unlockAttempt=true;
-  if(soundReady&&!localMuted){localMuted=true;clearTimeout(reactionSpeechTimer);finishSpeech(true);cancelEffectSounds();updateBackgroundMusic();if(windGain)windGain.gain.value=0;if(effectsGain)effectsGain.gain.value=0;$('sound-toggle').textContent='♫ Bật âm thanh';return;}
+  if(soundReady&&!localMuted){localMuted=true;clearTimeout(reactionSpeechTimer);finishSpeech(true);cancelEffectSounds();updateBackgroundMusic();updateAiSpeech();if(windGain)windGain.gain.value=0;if(effectsGain)effectsGain.gain.value=0;$('sound-toggle').textContent='♫ Bật âm thanh';return;}
   localMuted=false;soundReady=true;updateBackgroundMusic();
   // Start music inside this user gesture, even when the voice is disabled.
   const musicUnlock=backgroundMusic.unlock();
@@ -110,31 +159,54 @@ $('sound-toggle').onclick=async()=> {
   const musicStarted=await musicUnlock;if(localMuted)return;
   const musicWanted=state?.settings.musicEnabled!==false&&(state?.settings.musicVolume??.28)>0&&state?.settings.volume>0&&!state?.settings.paused;
   if(musicWanted&&!musicStarted&&!state?.settings.voiceEnabled){soundReady=false;$('sound-toggle').textContent='♫ Thử lại âm thanh';$('overlay-tools').classList.add('needs-audio');return;}
-  $('sound-toggle').textContent='♫ Âm thanh đang bật';$('overlay-tools').classList.remove('needs-audio');await say('greeting');
+  $('sound-toggle').textContent='♫ Âm thanh đang bật';$('overlay-tools').classList.remove('needs-audio');updateAiSpeech();await say('greeting');
 };
 $('fullscreen').onclick=()=>document.fullscreenElement?document.exitFullscreen():$('stage').requestFullscreen();
 const stream=new EventSource('/events');
+stream.addEventListener('ai-status',event=>{
+  const next=JSON.parse(event.data);
+  if(next.enabled===false||next.contextVersion!==aiStatus.contextVersion){clearChatPriority();chatPriorityTokens.clear();}
+  aiStatus=next;
+  if(aiStatus.enabled&&(serverHasPendingChat()||aiStatus.status?.busy&&aiStatus.status.activeKind==='chat')){
+    const status=aiStatus.status||{};
+    reserveChatPriority(`status:${aiStatus.contextVersion}:${status.requestsToday||0}:${status.activeKind||'pending'}:${serverHasPendingChat()}`);
+  }
+  updateAiSpeech();
+});
+stream.addEventListener('ai-reply',event=>{
+  const reply=JSON.parse(event.data);
+  if(reply.kind==='chat'&&(reply.contextVersion!==aiStatus.contextVersion||Date.now()-Number(reply.at)>45000||Number(reply.at)>Date.now()+5000))return;
+  if(reply.kind==='chat')reserveChatPriority(`reply:${reply.id}`);
+  else if(hasChatPriority())return;
+  updateAiSpeech();aiSpeech.enqueue(reply);
+});
 stream.addEventListener('state',event=>{setState(JSON.parse(event.data));if(!preview&&!unlockAttempt&&clips.ambient){unlockAttempt=true;say('greeting');}});
 stream.addEventListener('effect',event=> {
   const effect=JSON.parse(event.data);
   if(effect.action==='viewer'){scene?.trigger(effect);return;}
   if(state?.settings.paused)return;
   if(effect.action==='dog')effect.barkOnsets=[...DOG_BARK_ONSETS];
-  if(effect.ruleId||effect.giftId||effect.action==='music'){unlockAttempt=true;clearTimeout(reactionSpeechTimer);finishSpeech(true);cancelEffectSounds();}
+  if(effect.ruleId||effect.giftId||effect.action==='music'){
+    unlockAttempt=true;clearTimeout(reactionSpeechTimer);
+    if(hasChatPriority()){aiHoldUntil=0;queue=[];}
+    else{aiHoldUntil=Date.now()+({dog:7300,stone:5600,music:10000,storm:2200}[effect.action]||1200);finishSpeech(true);}
+    cancelEffectSounds();
+  }
   scene?.trigger(effect);
   if(effect.levelUp&&effect.action!=='upgrade')scene?.trigger('upgrade');
   effectSound(effect.action);
   const voiceGroup=clips[effect.action]?.length?effect.action:effect.voice;
-  if(voiceGroup){const delay={dog:6800,stone:5100,live:600,storm:900}[effect.action]||100;reactionSpeechTimer=setTimeout(()=>say(voiceGroup),delay);}
+  if(voiceGroup&&!hasChatPriority()){const delay={dog:6800,stone:5100,live:600,storm:900}[effect.action]||100;reactionSpeechTimer=setTimeout(()=>say(voiceGroup),delay);}
   for(const row of $('gift-rows').children)row.classList.toggle('active',row.dataset.ruleId===effect.ruleId);
   clearTimeout(activeGiftTimer);activeGiftTimer=setTimeout(()=>{for(const row of $('gift-rows').children)row.classList.remove('active');},6500);
   $('event-label').textContent=effect.demo?'THỬ HIỆU ỨNG · KHÔNG TÍNH ĐIỂM':effect.voice==='share'?'CẢM ƠN BẠN ĐÃ CHIA SẺ LIVE':'MỘT NGƯỜI BẠN GHÉ TIỆM';
+  $('event-alert').style.animation='';
   $('event-text').textContent=effect.text;$('event-alert').hidden=false;clearTimeout(alertTimer);alertTimer=setTimeout(()=>$('event-alert').hidden=true,6000);
 });
 stream.onerror=()=>{$('connection-dot').className='connection-dot';$('connection-dot').title='Mất kết nối bộ cảnh';};
 let lastTime=performance.now();
-function animate(now) {if(now-lastTime<1000/30){requestAnimationFrame(animate);return;}const dt=Math.min((now-lastTime)/1000,.08);lastTime=now;scene?.update(dt,{talking:talking&&!state?.settings.paused,level:state?.level||1,weather:state?.settings.weather||'sunny',night:state?.settings.night||false,paused:state?.settings.paused||false,residentsEnabled:state?.settings.residentsEnabled!==false,residentInterval:state?.settings.residentInterval||5});if(!preview&&state?.settings.autoSpeech&&!state.settings.paused&&Date.now()>nextSpeechAt&&!talking){nextSpeechAt=Date.now()+state.settings.speechInterval*1000;say('ambient');}requestAnimationFrame(animate);}
+function animate(now) {const frameRate=preview?(document.hidden?1:10):30;if(now-lastTime<1000/frameRate){requestAnimationFrame(animate);return;}const dt=Math.min((now-lastTime)/1000,preview?(document.hidden?2:.2):.08);lastTime=now;scene?.update(dt,{talking:talking&&!state?.settings.paused,level:state?.level||1,weather:state?.settings.weather||'sunny',night:state?.settings.night||false,paused:state?.settings.paused||false,residentsEnabled:state?.settings.residentsEnabled!==false,residentInterval:state?.settings.residentInterval||5});void aiSpeech.pump();if(!preview&&!hasChatPriority()&&state?.settings.autoSpeech&&!state.settings.paused&&Date.now()>nextSpeechAt&&!talking){nextSpeechAt=Date.now()+state.settings.speechInterval*1000;say('ambient');}requestAnimationFrame(animate);}
 requestAnimationFrame(animate);
 window.addEventListener('resize',()=>scene?.resize());
 window.addEventListener('keydown',event=>{if(event.key==='f')$('fullscreen').click();if(event.key==='m')$('sound-toggle').click();});
-window.addEventListener('beforeunload',()=>{clearTimeout(reactionSpeechTimer);stream.close();backgroundMusic.dispose();currentAudio?.pause();audioContext?.close();scene?.dispose?.();});
+window.addEventListener('beforeunload',()=>{clearTimeout(reactionSpeechTimer);stream.close();aiSpeech.dispose();backgroundMusic.dispose();currentAudio?.pause();audioContext?.close();scene?.dispose?.();});

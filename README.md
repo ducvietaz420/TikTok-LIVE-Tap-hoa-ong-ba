@@ -28,6 +28,55 @@ Xem [TIKFINITY.md](TIKFINITY.md) để có hướng dẫn kết nối và xử l
 
 ## Nội dung và điều khiển
 
+### Ông Ba AI: hiểu bình luận, nhớ chuyện trong tiệm và trả lời bằng giọng
+
+Trong bảng điều khiển có mục **Ông Ba AI**. Bật AI, dán khóa **Gemini Developer API**, rồi bấm **Lưu AI**. Mặc định dùng `gemini-3.1-flash-lite` ở mức suy nghĩ tối thiểu, ưu tiên bình luận, mặc định cách 3 giây giữa các lượt AI, tối đa 150 yêu cầu/ngày theo giờ Việt Nam. Khóa đã lưu được giữ lại khi ô mật khẩu để trống; khóa chỉ nằm phía máy chủ trong `.runtime/ai-config.json`, không xuất hiện trong mã trang, sự kiện màn hình phát hoặc gói ZIP. Có thể đặt biến môi trường `GEMINI_API_KEY` trên máy mới trước lần cấu hình đầu tiên.
+
+- **Trò chuyện:** Ông Ba trả lời tiếng Việt, xưng ông, hiền và vui tính; mỗi bình luận được chọn nhận một câu hoặc mệnh đề đủ ý, ưu tiên 18–28 ký tự và tối đa 40 ký tự để đọc nhanh. Những lời nhờ uống trà hoặc gọi mèo có thể dùng hoạt cảnh tương ứng.
+- **Nhớ tình huống:** giữ tối đa 40 sự kiện và 6 lượt trao đổi trong RAM trong khoảng 20 phút; gồm người vừa trò chuyện, quà đã nhận, bão/chó/gió và thời tiết/cấp tiệm. Ngữ cảnh gửi Gemini được lược gọn từ những chuyện liên quan, vẫn kèm cảnh hiện tại, hội thoại cùng người xem và bình luận đính chính mới. Người đang hỏi được phân biệt với người kích hoạt quà. Không lưu lịch sử bình luận vào trạng thái phiên. Chỉ dùng sự kiện TikFinity thực sự chuyển đến.
+- **Phản ứng theo tình huống:** bật riêng để tạo lời đáp theo quà, chia sẻ và diễn biến vừa xảy ra. Hiệu ứng và điểm quà xử lý ngay, lời AI chờ lượt nói; AI không tự thay đổi điểm hoặc cấp tiệm.
+- **Thử trước khi LIVE:** nhập “Ông có bán chịu không?” rồi bấm **Thử bình luận**. Thử bão, sau đó hỏi “Vừa rồi tiệm có chuyện gì?” để kiểm tra ngữ cảnh. Các nút thử không cộng điểm quà thật nhưng có dùng hạn mức Gemini và tác động lên màn hình phát đang mở.
+- **Xóa trí nhớ AI** xóa chuyện vừa nhớ, hủy câu trả lời đang chuẩn bị và không đặt lại điểm quà. Tắt AI, tắt giọng hoặc tạm nghỉ sẽ ngừng lời AI. Số lượt trong ngày vẫn giữ sau khi xóa trí nhớ hoặc khởi động lại.
+
+**Giọng cho bình luận:** dùng ngay giọng mô phỏng Ông Ba đã chọn trên máy để tránh chờ dịch vụ online. Giọng local thành công thì không gọi Edge. Nếu local lỗi, chỉ chờ Edge tối đa 3 giây; không tạo thêm câu Gemini. Các phản ứng AI lúc tiệm vắng bình luận vẫn ưu tiên **Microsoft Nam Minh** qua [edge-tts](https://github.com/rany2/edge-tts), tốc độ **−10%**, cao độ **−12 Hz**, đúng cấu hình tạo 38 MP3 hiện có. Phần này cần Internet và Python có `edge-tts`, không dùng FPT.AI hoặc khóa dịch vụ giọng.
+
+Bộ cảnh có **giọng mô phỏng Ông Ba trên máy**, được tạo từ một bản thu gốc của ông bằng [VieNeu v3 Turbo](https://huggingface.co/pnnbao-ump/VieNeu-TTS-v3-Turbo). Giọng này dùng cho bình luận và làm dự phòng cho phản ứng tình huống; đây là giọng mô phỏng, không phải engine Nam Minh. Nó đọc nguyên văn câu AI, chạy offline và không có phí dịch vụ; bản CPU dùng tối đa hai luồng, còn bản CUDA dùng GPU NVIDIA có sẵn. Gemini vẫn cần mạng để nghĩ câu trả lời. Các bản thu có sẵn được giữ nguyên.
+
+Máy hiện tại đã có giọng dự phòng. Trên máy Windows khác, cài một lần bằng **Python 3.12**:
+
+```powershell
+python -m pip install edge-tts
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup-local-voice.ps1
+```
+
+Bộ cài chỉ tạo môi trường riêng trong `.runtime`, tải khoảng **637 MB model**, tổng môi trường khoảng **1,24 GB**. Nó không thay Python toàn máy. Sau khi cài, giọng dự phòng không tải thêm hoặc gửi câu đọc lên mạng. Thư mục này không đi kèm ZIP; cài riêng trên máy mới. Model công bố giấy phép Apache-2.0 trên trang tác giả.
+
+**Tăng tốc cùng giọng bằng GPU NVIDIA có sẵn:** chế độ CUDA dùng đúng model VieNeu v3 Turbo FP32 và mẫu giọng đã chọn; giữ nguyên speaker embedding, toàn bộ mã tham chiếu và 38 MP3 gốc. Trên máy hiện tại, phép đo riêng phần tạo WAV cho câu 31–33 ký tự đạt khoảng **0,44–0,46 giây**. Số này chưa gồm Gemini nghĩ câu, chờ lượt hoặc phát tiếng trong LIVE Studio; kết quả tùy máy và độ dài câu. Chế độ GPU chỉ được bật sau khi kiểm tra tích hợp đạt. Nếu GPU không dùng được, bộ chạy tự chuyển về CPU để tiếp tục bằng cùng mẫu giọng.
+
+Khi bật AI, model và mẫu giọng được nạp sẵn rồi dùng lại cho các bình luận. Trên máy này, khởi động bộ giọng CUDA mất khoảng 13 giây; sau đó ba bình luận mới trong Chrome đạt **1,9–2,1 giây từ lúc gửi đến lúc bắt đầu phát tiếng**, không dùng âm thanh lưu sẵn. Gemini mất 1,16–1,26 giây và tạo giọng mất 0,48–0,69 giây; cảnh 3D vẫn cập nhật tương đương trước khi tạo giọng. Đây là phép đo ngày 16/11/2026 trên GTX 1650 Ti, khi giọng đã sẵn sàng và không phải chờ câu trước; mạng Gemini, hàng chờ, lần nạp đầu hoặc CPU dự phòng có thể khiến lượt khác lâu hơn. Phần tạo giọng dùng GPU sẵn có, chạy offline và không có phí dịch vụ.
+
+Trên máy Windows có NVIDIA CUDA, sau khi đã cài bộ giọng CPU, có thể chuẩn bị môi trường GPU riêng bằng:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup-local-voice-cuda.ps1
+```
+
+Bộ cài CUDA dùng lại thư viện CPU đã cấu hình, tạo môi trường Python riêng và tải PyTorch CUDA khoảng **3,46 GB** cùng **14 tệp model đã ghim phiên bản/hash, khoảng 407 MB**. Các model CPU trùng khớp được dùng lại khi có thể. Script chuẩn bị model và xuất đúng mẫu giọng CPU; **không tự bật GPU hoặc thay cấu hình giọng đang chạy**. Sau khi có kết quả kiểm tra trên máy, cấu hình GPU mới được kích hoạt. Thông tin môi trường gốc được lưu trong `setup-metadata.json` của thư mục CUDA để có thể kiểm tra và cài lại. Khi chạy lại setup sau khi đã bật GPU, script dùng `cpuPython` trong cấu hình hoặc bản sao `.runtime/local-voice-before-cuda.json` để giữ đúng thư viện CPU gốc.
+
+Phần online thử lại có giãn cách, luân phiên hai chế độ dữ liệu nhưng giữ nguyên giọng, tốc độ, cao độ và văn bản. Các bình luận đi thẳng đến giọng local; không có bước chờ online 10 giây. Với phản ứng tình huống khi không có bình luận, thời gian chờ online tối đa khoảng 10 giây khi giọng local đã sẵn sàng. Chỉ phát file online khi đã nhận đủ câu, có dấu kết thúc từ dịch vụ và các khung MP3 hoàn chỉnh. Giọng cục bộ được kiểm tra file WAV, thời lượng và âm thanh trước khi phát. Nếu cả hai cách đều lỗi, bộ cảnh dùng lại lời thoại gốc có sẵn và báo rõ câu AI mới chưa được đọc.
+
+Bình luận được ưu tiên hơn lời kể tự động và lời nói phản ứng quà. Hình ảnh/điểm quà vẫn chạy ngay. Nếu đang tạo phản ứng tình huống, bình luận có thể hủy phản ứng đó để trả lời trước; sau khi có bình luận, phản ứng AI tự động nhường ít nhất 30 giây. Khi đang bận một câu trả lời, chỉ giữ bình luận mới nhất trong hàng chờ tối đa 15 giây, không phát dồn một hàng dài.
+
+Nút **Đọc lại lời đáp** dùng đúng câu AI gần nhất, không gọi lại Gemini hoặc tăng số lượt AI trong ngày. Bảng điều khiển phân biệt Nam Minh và giọng mô phỏng trên máy. Thời gian lượt gần nhất và tổng lượt tạo giọng thành công trong phiên được ghi riêng; tổng này không phải số câu tạo cho một bình luận. Âm thanh dùng chung âm lượng và tự nhỏ nhạc nền khi nói. Lời đáp bình luận được ưu tiên trước lời nói phản ứng quà; hình ảnh và điểm quà vẫn chạy ngay. Bấm **Bật âm thanh** trên màn hình phát nếu trình duyệt chặn tự phát.
+
+Bảng điều khiển tách thời gian **AI nghĩ** (Gemini tạo câu), **tạo giọng** (chuyển câu thành âm thanh) và **chờ lượt** (đợi câu trước hoặc khoảng cách giữa các lượt). Nhãn **Chuẩn bị lời đáp** đo thời gian máy chủ xử lý lượt đáp từ lúc nhận bình luận, gồm các bước chờ, nghĩ và chuẩn bị giọng; đó chưa phải thời điểm tiếng đã nghe được ở màn hình phát hay LIVE Studio. Thời gian thực tế còn phụ thuộc kết nối, độ dài câu, giọng sử dụng và tải CPU khi dựng cảnh; lần đầu có thể cần nạp giọng cục bộ.
+
+Màn hình xem trước trong bảng điều khiển được giới hạn **10 hình/giây khi đang hiện**, **1 hình/giây khi ẩn** để giảm tải CPU cho giọng. Nguồn màn hình phát LIVE vẫn giữ **30 hình/giây**.
+
+Bộ nhớ âm thanh giới hạn 40 tệp, hết hạn sau 20 phút và được kiểm tra trước khi dùng lại, kể cả sau khi khởi động máy chủ lại. Chỉ mục không lưu văn bản lời đáp; xóa trí nhớ AI sẽ xóa cả âm thanh và chỉ mục. Bộ nhớ này không đưa vào ZIP.
+
+Gemini 3.1 Flash-Lite có [Free tier theo bảng giá Google](https://ai.google.dev/gemini-api/docs/pricing#gemini-3.1-flash-lite), với hạn mức tùy tài khoản. Để dùng miễn phí, dùng khóa của dự án Free tier và không bật thanh toán. Bộ cảnh không kiểm tra được gói thanh toán của khóa; giới hạn lượt trong ứng dụng chỉ hạn chế số yêu cầu, không phải hạn mức tiền của Google. Khi hết hạn mức/lỗi mạng, bộ cảnh tiếp tục bằng các MP3 có sẵn; không tự đổi sang mô hình trả phí. Bình luận được chọn cùng ngữ cảnh gần đây được gửi đến Google. Khi dùng Nam Minh, câu trả lời được gửi đến dịch vụ giọng Microsoft; khi dùng giọng dự phòng thì câu trả lời được đọc ngay trên máy.
+
 - **Người dân đi lại thường xuyên:** 6 mẫu nhân vật, hai hướng, mặc định khoảng 4–6 giây có một lượt đi qua. Trong bảng điều khiển có công tắc và khoảng cách 3–15 giây.
 - **Khách vừa vào xem:** khi TikFinity gửi lượt vào của một người, bộ cảnh tự cho nhân vật của họ đi qua, không cần bình luận, theo dõi hay tặng quà. Đầu là avatar và có bảng tên của chính người đó. Nhân vật chỉ xuất hiện sau khi tải được đúng ảnh; thiếu ảnh hoặc tải lỗi thì không dùng mặt của người khác hay ảnh mẫu để thay thế.
 - Nút **Thử khách vừa vào** dùng avatar có nhãn DEMO. Chỉ số **Lượt vào đã nhận** tính dữ liệu lượt vào trong phiên, không phải số người đang xem và không cộng các lượt thử.
@@ -60,6 +109,7 @@ Nhật ký khởi động nằm trong `.runtime/server.log` và `.runtime/server
 
 ```powershell
 node --test tests/*.test.mjs
+python -m unittest discover -s tests -p "*_test.py"
 node server.mjs
 ```
 
